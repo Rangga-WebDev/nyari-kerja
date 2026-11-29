@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 import { existsSync } from "node:fs";
 
-const port = 3275, baseURL = `http://127.0.0.1:${port}`;
+const port = Number(process.env.KARIRPILOT_TEST_PORT || 3275), baseURL = `http://127.0.0.1:${port}`;
 export default defineConfig({
   testDir:"./tests/browser", timeout:90000, expect:{timeout:12000}, workers:1, reporter:"list",
   use:{baseURL, viewport:{width:1366,height:900},launchOptions:{executablePath:process.env.CHROMIUM_PATH || (existsSync("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe") ? "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" : undefined)}},

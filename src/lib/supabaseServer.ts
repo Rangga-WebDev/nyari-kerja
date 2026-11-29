@@ -3,11 +3,12 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { defaultPrefs, type Agent, type Report, type Resume, type UserPreferences } from "@/types/career";
 import { isConfigured, publicKey, publicUrl } from "./config";
 import { record } from "./manual";
+import { checkRadarPrefs } from "./radar";
 
 export class Problem extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
-export type Context = { db: SupabaseClient; uid: string };
+export type Context = { db: SupabaseClient; uid: string; email?: string };
 export async function auth(req: Request): Promise<Context> {
   if (!isConfigured || !publicKey || !publicUrl) throw new Problem("Supabase belum dikonfigurasi. Gunakan mode pratinjau.", 503);
   const token = req.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
@@ -18,7 +19,7 @@ export async function auth(req: Request): Promise<Context> {
   });
   const { data, error } = await db.auth.getUser(token);
   if (error || !data.user) throw new Problem("Sesi tidak berlaku. Silakan masuk kembali.", 401);
-  return { db, uid: data.user.id };
+  return { db, uid: data.user.id, email: data.user.email };
 }
 export async function bounded(req: Request, max: number) {
   const tooLarge = () => new Problem("Berkas atau teks terlalu besar.", 413);
@@ -51,11 +52,13 @@ export function idOf(value: unknown): string {
   return value;
 }
 export function checked<T>(r: { data: T; error: { code?: string } | null }): T {
+  if (r.error && ["PGRST202","PGRST204","42703","42P01"].includes(r.error.code??"")) throw new Problem("Skema radar belum lengkap. Jalankan supabase_daily.sql di SQL Editor Supabase.",503);
   if (r.error) throw new Problem("Data Supabase tidak dapat dibaca atau disimpan. Periksa koneksi, skema SQL, dan izin akun.", 503);
   return r.data;
 }
 export async function preferences({ db, uid }: Context): Promise<UserPreferences> {
-  return checked(await db.from("user_preferences").select("*").eq("user_id", uid).maybeSingle<UserPreferences>()) ?? { ...defaultPrefs };
+  const p={...defaultPrefs,...checked(await db.from("user_preferences").select("*").eq("user_id", uid).maybeSingle<UserPreferences>())};
+  try{return checkRadarPrefs(p);}catch(e){throw new Problem(e instanceof Error?e.message:"Pengaturan radar tidak valid.",422);}
 }
 export async function activeResume({ db, uid }: Context): Promise<Resume> {
   const cv = checked(await db.from("resumes").select("id,file_name,file_path,parsed_profile").eq("user_id", uid).eq("is_active", true).order("created_at", { ascending: false }).limit(1).maybeSingle<Resume>());
@@ -72,7 +75,8 @@ export function agentRoute(agent: Agent, fn: (ctx: Context, data: Record<string,
       const ctx = await auth(req);
       const data = await body(req);
       const log = crypto.randomUUID();
-      checked(await ctx.db.from("agent_runs").insert({ id: log, user_id: ctx.uid, agent_name: agent, status: "running", summary_message: "Agen sedang bekerja." }));
+      const run_kind=agent==="scout"?(data.manual?"manual":"scan"):agent==="consultant"&&data.action!=="review-cv"?"audit":null;
+      checked(await ctx.db.from("agent_runs").insert({ id: log, user_id: ctx.uid, agent_name: agent, run_kind,status: "running", summary_message: "Agen sedang bekerja." }));
       try {
         const report = await fn(ctx, data);
         checked(await ctx.db.from("agent_runs").update({ status: report.partial ? "partial" : "completed", items_processed: report.count, summary_message: report.summary }).eq("user_id", ctx.uid).eq("id", log));

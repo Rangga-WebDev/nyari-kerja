@@ -6,6 +6,8 @@ import Entry from "@/components/Entry";
 
 export const dynamic = "force-dynamic";
 export default async function Page() {
-  const [env,sql] = isConfigured ? ["",""] : await Promise.all([".env.example","supabase_schema.sql"].map(name => readFile(path.join(process.cwd(),name),"utf8")));
-  return <Entry configured={isConfigured} env={env} sql={sql} emailReady={senderReady()}/>;
+  const [env,sql,daily] = await Promise.all([
+    isConfigured?"":readFile(path.join(process.cwd(),".env.example"),"utf8"),isConfigured?"":readFile(path.join(process.cwd(),"supabase_schema.sql"),"utf8"),
+    readFile(path.join(process.cwd(),"supabase_daily.sql"),"utf8")]);
+  return <Entry configured={isConfigured} env={env} sql={sql} daily={daily} emailReady={senderReady()}/>;
 }

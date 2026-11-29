@@ -4,8 +4,15 @@ import { parseProfile } from "@/lib/matchingEngine";
 import { isConfigured } from "@/lib/config";
 import { auth, body, bounded, checked, failure, Problem } from "@/lib/supabaseServer";
 import type { Resume } from "@/types/career";
+import { saveCorrection } from "@/lib/resumeStore";
 
 export const runtime = "nodejs";
+export async function PATCH(req:Request) {
+  try {
+    const ctx=await auth(req);
+    return Response.json(await saveCorrection(ctx,await body(req)),{headers:{"Cache-Control":"no-store"}});
+  } catch(e){return failure(e);}
+}
 const MAX_FILE = 3 * 1024 * 1024;
 export async function POST(req: Request) {
   try {
@@ -18,7 +25,7 @@ export async function POST(req: Request) {
       try { file_name = decodeURIComponent(req.headers.get("x-file-name") ?? "CV.pdf").split(/[\\/]/).pop()!.replace(/[\u0000-\u001f]/g,"").slice(0,180) || "CV.pdf"; } catch { throw new Problem("Nama berkas tidak valid."); }
       PDFParse.setWorker(getData());
       const parser = new PDFParse({ data: new Uint8Array(pdf), useSystemFonts: false, isEvalSupported: false });
-      try { raw = (await parser.getText({ first: 20, pageJoiner: "" })).text; }
+      try { raw = (await parser.getText({ first: 20, pageJoiner: "\n" })).text; }
       catch { throw new Problem("PDF terkunci atau tidak terbaca. Gunakan pilihan tempel teks CV."); }
       finally { await parser.destroy(); }
     } else {

@@ -1,0 +1,44 @@
+name: Ringkasan pribadi KarirPilot
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+    inputs:
+      send:
+        description: Kirim jika memenuhi preferensi (bawaan hanya pratinjau)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: karirpilot-personal-radar
+  cancel-in-progress: false
+jobs:
+  digest:
+    if: vars.KARIRPILOT_DIGEST_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Periksa ringkasan akun yang diizinkan
+        run: npm run digest -- "$DIGEST_MODE"
+        env:
+          DIGEST_MODE: ${{ (github.event_name == 'schedule' || inputs.send) && '--send' || '--dry-run' }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          DIGEST_USER_ID: ${{ secrets.DIGEST_USER_ID }}
+          DIGEST_TO_EMAIL: ${{ secrets.DIGEST_TO_EMAIL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM_EMAIL: ${{ secrets.RESEND_FROM_EMAIL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          SCOUT_LEVER_BOARDS: ${{ vars.SCOUT_LEVER_BOARDS }}
+          SCOUT_GREENHOUSE_BOARDS: ${{ vars.SCOUT_GREENHOUSE_BOARDS }}

@@ -2,15 +2,16 @@
 import { useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { RefreshCw } from "lucide-react";
-import type { WorkState } from "@/types/career";
+import { defaultPrefs, type WorkState } from "@/types/career";
 import { newPreview, previewKey } from "@/lib/preview";
 import { browserDB } from "@/lib/supabaseClient";
+import { checkRadarPrefs } from "@/lib/radar";
 import SetupGuideScreen from "./SetupGuideScreen";
 import AuthScreen from "./AuthScreen";
 import AppShell from "./AppShell";
 import { Action, Masthead } from "./UI";
 
-export default function Entry({configured,env,sql,emailReady}:{configured:boolean;env:string;sql:string;emailReady:boolean}) {
+export default function Entry({configured,env,sql,daily,emailReady}:{configured:boolean;env:string;sql:string;daily:string;emailReady:boolean}) {
   const [sample,setSample] = useState<WorkState|null>(null), [session,setSession] = useState<Session|null>(null);
   const [loading,setLoading] = useState(configured), [problem,setProblem] = useState("");
   useEffect(() => {
@@ -20,7 +21,7 @@ export default function Entry({configured,env,sql,emailReady}:{configured:boolea
         if (saved) {
           const s = JSON.parse(saved);
           if (!s?.prefs || !Array.isArray(s.jobs) || !Array.isArray(s.applications) || !Array.isArray(s.logs)) throw new Error();
-          setSample(s);
+          setSample({...s,prefs:checkRadarPrefs({...defaultPrefs,...s.prefs})});
         }
       } catch { setProblem("Pratinjau sebelumnya tidak dapat dipulihkan. Mulai sesi contoh baru."); }
       return;
@@ -44,8 +45,8 @@ export default function Entry({configured,env,sql,emailReady}:{configured:boolea
   }
   let content;
   if (loading) content = <><Masthead/><main id="utama" className="panel" role="status">Memeriksa sesi Anda…</main></>;
-  else if (sample || session) content = <AppShell key={session?.user.id ?? "preview"} session={session} sample={sample} emailReady={emailReady} leave={leave}/>;
+  else if (sample || session) content = <AppShell key={session?.user.id ?? "preview"} session={session} sample={sample} emailReady={emailReady} migration={daily} leave={leave}/>;
   else if (configured) content = <AuthScreen/>;
-  else content = <SetupGuideScreen env={env} sql={sql} onPreview={startPreview}/>;
+  else content = <SetupGuideScreen env={env} sql={sql} daily={daily} onPreview={startPreview}/>;
   return <>{problem && <div role="alert" className="notice">{problem} <Action icon={RefreshCw} onClick={() => location.reload()}>Muat ulang</Action></div>}{content}</>;
 }

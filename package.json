@@ -2,19 +2,24 @@
   "name": "karirpilot",
   "version": "1.0.0",
   "private": true,
-  "engines": { "node": ">=22.13.0" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/contracts.mjs && tsx --conditions=react-server --test tests/*.test.ts",
-    "test:ui": "playwright test"
+    "test:ui": "playwright test",
+    "digest": "node --conditions=react-server --env-file-if-exists=.env.local --import tsx scripts/daily-digest.ts",
+    "test:db": "node scripts/test-daily-db.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.99.0",
     "lucide-react": "^1.83.0",
     "next": "^16.4.6",
+    "nodemailer": "^10.6.1",
     "pdf-parse": "^2.4.5",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
@@ -24,6 +29,7 @@
     "@playwright/test": "^1.58.0",
     "@tailwindcss/postcss": "^4.1.0",
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "postcss": "^8.5.0",

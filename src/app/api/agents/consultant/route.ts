@@ -1,27 +1,36 @@
-import { BATCH, type JobListing } from "@/types/career";
-import { auditJob, prefilter } from "@/lib/matchingEngine";
+import type { JobListing } from "@/types/career";
 import { semanticAudit } from "@/lib/geminiClient";
-import { activeResume, agentRoute, checked, idOf, preferences } from "@/lib/supabaseServer";
+import { assess, auditFingerprint, compareCV } from "@/lib/radar";
+import { activeResume, agentRoute, checked, idOf, preferences, Problem } from "@/lib/supabaseServer";
+import { reviewCurrentCV } from "@/lib/resumeStore";
+import { consultantBatch } from "@/lib/agents";
 
-export const POST = agentRoute("consultant", async (ctx, data) => {
-  const [cv,prefs] = await Promise.all([activeResume(ctx), preferences(ctx)]);
-  const targeted = data.jobId !== undefined;
-  let q = ctx.db.from("jobs").select("*").eq("user_id", ctx.uid);
-  q = targeted ? q.eq("id",idOf(data.jobId)).in("kanban_status",["scouted","qualified","queued"]) : q.eq("kanban_status","scouted").is("match_score",null);
-  const jobs = checked(await q.order("created_at").limit(BATCH).returns<JobListing[]>()) ?? [];
-  let passed = 0, review = 0, low = 0;
-  const engines = new Set<string>();
-  for (const j of jobs) {
-    const compatible = prefilter([j],prefs).length > 0;
-    const { value, engine } = compatible ? await semanticAudit(j, cv.parsed_profile) : { value:undefined,engine:"filter lokal" };
-    engines.add(engine);
-    const audit = auditJob(j, cv.parsed_profile, prefs, value);
-    const ok = compatible && audit.match_score! >= prefs.min_match_score;
-    if (!compatible) { audit.consultant_verdict="Kurang Cocok";audit.consultant_summary="Lowongan tidak memenuhi filter preferensi yang sekarang."; }
-    let update = ctx.db.from("jobs").update({ ...audit, kanban_status: ok ? (j.kanban_status === "queued" ? "queued" : "qualified") : "scouted", updated_at: new Date().toISOString() }).eq("user_id",ctx.uid).eq("id",j.id).eq("kanban_status",j.kanban_status);
-    if (!targeted) update = update.is("match_score",null);
-    const changed = checked(await update.select("id"));
-    if (changed?.length) { if (ok) passed++; else if (audit.consultant_verdict === "Perlu Review") review++; else low++; }
+export const POST = agentRoute("consultant",async (ctx,data)=>{
+  if(data.action==="review-cv") return reviewCurrentCV(ctx,data);
+  if(data.action==="batch") {const [cv,p]=await Promise.all([activeResume(ctx),preferences(ctx)]);return consultantBatch(ctx,p,cv);}
+  if(data.action!==undefined && data.action!=="compare")throw new Problem("Aksi konsultan tidak dikenal.");
+  const id=idOf(data.jobId);
+  const mine=()=>ctx.db.from("jobs");
+  const [cv,p,j]=await Promise.all([activeResume(ctx),preferences(ctx),mine().select("*").eq("user_id",ctx.uid).eq("id",id).maybeSingle<JobListing>().then(checked)]);
+  if (!j) throw new Problem("Lowongan tidak ditemukan.",404);
+  const key=await auditFingerprint(j,cv,p);
+  if (j.audit_key===key && j.match_score!==null) return {count:0,summary:`Audit tersimpan (${j.audit_engine}); tidak memakai kuota baru.`};
+  const lock=crypto.randomUUID();
+  const claimed:unknown=checked(await ctx.db.rpc("claim_daily_audit",{target:id,fingerprint:key,token:lock}));
+  if(claimed==="cached")return {count:0,summary:"Audit tersimpan; tidak memakai kuota baru."};
+  if(claimed==="busy")throw new Problem("Audit sedang diproses di tab lain. Buka kembali hasilnya.",409);
+  if(claimed!=="claimed")throw new Problem("Tidak dapat memesan audit. Gemini tidak dipanggil.",503);
+  try {
+    const {value,engine,note}=await semanticAudit(j,cv.parsed_profile,p.full_name);
+    const audit=compareCV(j,cv.parsed_profile,p,value);
+    // A chosen card that passes the threshold moves to "Lolos Konsultan", like the batch.
+    const promote=j.kanban_status==="scouted"&&j.decision!=="skipped"&&audit.match_score!>=p.min_match_score&&assess(j,p).geo.kind!=="restricted";
+    const updated=checked(await mine().update({...audit,...(promote?{kanban_status:"qualified"}:{}),audit_key:key,audit_engine:engine,audit_resume_id:cv.id,audit_lock:null,audit_lock_until:null})
+      .eq("user_id",ctx.uid).eq("id",id).eq("audit_lock",lock).eq("kanban_status",j.kanban_status).select("id"));
+    if (!updated?.length) throw new Problem("Hasil audit sudah berubah. Muat ulang kartu.",409);
+    return {count:1,jobId:id,summary:`Audit pilihan Anda: ${audit.match_score}%, ${engine}.${promote?" Lolos ke tahap Lolos Konsultan.":""} ${note}`.trim()};
+  } catch(e) {
+    checked(await mine().update({audit_lock:null,audit_lock_until:null}).eq("user_id",ctx.uid).eq("id",id).eq("audit_lock",lock));
+    throw e;
   }
-  return { count: passed + review + low, summary: `${passed} lolos, ${review} perlu review, ${low} kurang cocok.${engines.size ? ` Penilaian: ${[...engines].join(", ")}.` : ""}` };
 });
